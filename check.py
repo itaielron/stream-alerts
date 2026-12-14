@@ -17,18 +17,35 @@ def fetch(url, data=None, headers=UA):
         return r.read().decode("utf-8", "replace")
 
 
-def video_ids(page, limit=4):
-    found = re.findall(r'"(?:videoId|contentId)":"([\w-]{11})"', page)
-    return list(dict.fromkeys(found))[:limit]
+def streams(page):
+    """[(video_id, live, title)] read from a channel's /streams page."""
+    m = re.search(r"ytInitialData\s*=\s*(\{.*?\});\s*</script>", page, re.S)
+    if not m:
+        return []
+    out = []
 
+    def walk(node):
+        if isinstance(node, list):
+            for x in node:
+                walk(x)
+        elif isinstance(node, dict):
+            v = node.get("lockupViewModel") or node.get("videoRenderer")
+            if not v:
+                for x in node.values():
+                    walk(x)
+                return
+            raw = json.dumps(v, separators=(",", ":"))
+            live = "THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE" in raw or '"style":"LIVE"' in raw
+            try:
+                title = v["metadata"]["lockupMetadataViewModel"]["title"]["content"]
+            except KeyError:
+                title = "".join(r.get("text", "") for r in v.get("title", {}).get("runs", []))
+            vid = v.get("contentId") or v.get("videoId")
+            if vid:
+                out.append((vid, live, title))
 
-def status(page):
-    """(readable, live, title). readable is False for bot-check or consent pages."""
-    live = re.search(r'"isLiveNow":(true|false)', page)
-    upcoming = re.search(r'"isUpcoming":true', page)
-    title = re.search(r'<meta name="title" content="([^"]*)"', page)
-    readable = bool(live or upcoming or '"videoDetails"' in page and '"lengthSeconds"' in page)
-    return readable, bool(live and live.group(1) == "true"), title.group(1) if title else ""
+    walk(json.loads(m.group(1)))
+    return out
 
 
 def already_sent(topic):
@@ -48,23 +65,24 @@ def notify(topic, title, message, click=None):
     fetch("https://ntfy.sh/", json.dumps(body).encode(), {"Content-Type": "application/json"})
 
 
+def read(handle):
+    return streams(fetch(f"https://www.youtube.com/{handle}/streams"))
+
+
 def check(topic, sent):
     """One pass over every channel. Returns the names that could not be read."""
     broken = []
     for firm, handle in CHANNELS.items():
         try:
-            ids = video_ids(fetch(f"https://www.youtube.com/{handle}/streams"))
-            readable = 0
-            for vid in ids:
-                ok, live, title = status(fetch(f"https://www.youtube.com/watch?v={vid}"))
-                readable += ok
+            found = read(handle)
+            print(f"{firm}: {len(found)} streams listed, {sum(x[1] for x in found)} live")
+            if not found:
+                broken.append(firm)
+            for vid, live, title in found:
                 link = f"https://youtu.be/{vid}"
-                print(f"{firm} {vid} readable={ok} live={live}")
                 if live and link not in sent:
                     notify(topic, f"LIVE: {firm}", title or "Stream started", link)
                     sent.add(link)
-            if not readable:
-                broken.append(firm)
         except Exception as e:
             print(f"{firm}: {e}")
             broken.append(firm)
@@ -80,6 +98,8 @@ def main():
     end = time.time() + minutes * 60
     sent = already_sent(topic)
     ever_read = set()
+    if test:  # a channel that streams around the clock, to prove live detection works here
+        print("self-check @NASA live:", sum(x[1] for x in read("@NASA")))
     while True:
         broken = check(topic, sent)
         ever_read |= set(CHANNELS) - set(broken)
