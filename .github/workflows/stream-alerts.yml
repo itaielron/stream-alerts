@@ -21,6 +21,6 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 check.py
         env:
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOPIC: ${{ secrets.PERPS_STREAMS }}
           TEST: ${{ inputs.test }}
           WINDOW_MINUTES: "40"
