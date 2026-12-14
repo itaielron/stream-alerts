@@ -1,0 +1,26 @@
+name: stream-alerts
+on:
+  schedule:
+    - { cron: "37 8 * * 1-5",  timezone: "America/New_York" }  # MFFU, Hyperprop, early Lucid
+    - { cron: "42 11 * * 3",   timezone: "America/New_York" }  # Hyperprop Town Hall
+    - { cron: "43 13 * * 1-5", timezone: "America/New_York" }  # Lucid
+    - { cron: "42 19 * * 1-4", timezone: "America/New_York" }  # MFFU Asia session
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Run one pass and send a test notification
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 check.py
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TEST: ${{ inputs.test }}
+          WINDOW_MINUTES: "40"
